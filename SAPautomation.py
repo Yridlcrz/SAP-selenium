@@ -39,6 +39,7 @@ ACTION_COLORS = {
     "Clear Field":             "#64748b",
     "Switch to Iframe":        "#38bdf8",
     "Switch to Default Frame": "#0ea5e9",
+    "Switch Window":           "#8b5cf6",
 }
 ACTIONS = list(ACTION_COLORS.keys())
 
@@ -283,10 +284,10 @@ class AutomationApp(ctk.CTk):
             progress_color=ACCENT, fg_color=CARD2,
             command=lambda v: self.delay_lbl.configure(text=f"{float(v):.1f} s"),
         )
-        self.speed_slider.set(1.5)
+        self.speed_slider.set(0.2)
         self.speed_slider.grid(row=2, column=1, padx=6, pady=(8, 4), sticky="ew")
 
-        self.delay_lbl = ctk.CTkLabel(card, text="1.5 s", font=mkfont(12, "bold"),
+        self.delay_lbl = ctk.CTkLabel(card, text="0.2 s", font=mkfont(12, "bold"),
                                       text_color=ACCENT, width=46)
         self.delay_lbl.grid(row=2, column=2, padx=(4, 14), pady=(8, 4))
 
@@ -540,6 +541,9 @@ class AutomationApp(ctk.CTk):
     # ── Browser / Automation ──────────────────────────────────────────────────
     def launch_browser(self):
         options = Options()
+        options.page_load_strategy = 'eager'
+        prefs = {"profile.managed_default_content_settings.images": 2}
+        options.add_experimental_option("prefs", prefs)
         options.add_experimental_option("detach", True)
         # ── CORS Killer: allow cross-frame JS injection inside SAP's nested iframes ──
         options.add_argument("--disable-web-security")
@@ -742,6 +746,13 @@ class AutomationApp(ctk.CTk):
                         if step["action"] == "Switch to Default Frame":
                             self.driver.switch_to.default_content()
                             self.log("  Switched to main frame")
+                            continue
+
+                        if step["action"] == "Switch Window":
+                            windows = self.driver.window_handles
+                            if windows:
+                                self.driver.switch_to.window(windows[-1])
+                                self.log("🪟 Switched to new window/tab")
                             continue
 
                         if target.startswith("/") or target.startswith("("):
