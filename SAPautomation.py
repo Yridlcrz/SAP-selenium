@@ -92,6 +92,7 @@ class AutomationApp(ctk.CTk):
         self.is_running = False
         self.excel_path = ""
         self.steps      = []
+        self._drag_data = {"index": None, "y": 0, "widget": None}
 
         # Root: header row fixed, body row expands
         self.grid_rowconfigure(0, weight=0)
@@ -302,6 +303,17 @@ class AutomationApp(ctk.CTk):
         self.row_entry.insert(0, "1")
         self.row_entry.grid(row=3, column=1, padx=6, pady=(4, 12), sticky="ew")
 
+        # Target URL row
+        ctk.CTkLabel(card, text="Target URL", font=mkfont(11),
+                     text_color=SUBTEXT).grid(row=4, column=0, padx=(14, 6),
+                                               pady=(4, 12), sticky="w")
+        self.url_entry = ctk.CTkEntry(
+            card, fg_color=INPUT, border_color=BORDER, border_width=1,
+            text_color=TEXT, placeholder_text_color=SUBTEXT, font=mkfont(11),
+        )
+        self.url_entry.insert(0, "https://ppsapportal.eu.mt.mtnet/irj/portal#EP--2001628784-Customer_Data_Maintenance__MDG_C_")
+        self.url_entry.grid(row=4, column=1, columnspan=2, padx=(6, 14), pady=(4, 12), sticky="ew")
+
     # ── Card: Execution Controls ──────────────────────────────────────────────
     def _build_execution_card(self, parent, row):
         card = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14)
@@ -409,7 +421,7 @@ class AutomationApp(ctk.CTk):
             font=mkfont(12), text_color=SUBTEXT,
         ).grid(row=0, column=0, padx=20, pady=40)
 
-    def log(self, msg):
+    def log(self, msg): 
         self.status_log.insert("end", f"[{time.strftime('%H:%M:%S')}]  {msg}\n")
         self.status_log.see("end")
 
@@ -420,17 +432,28 @@ class AutomationApp(ctk.CTk):
         path = filedialog.asksaveasfilename(defaultextension=".json",
                                             filetypes=[("JSON files", "*.json")])
         if path:
+            payload = {"url": self.url_entry.get().strip(), "steps": self.steps}
             with open(path, "w") as f:
-                json.dump(self.steps, f, indent=2)
+                json.dump(payload, f, indent=2)
             self.log(f"Saved {len(self.steps)} steps → {os.path.basename(path)}")
 
     def load_json_steps(self):
         path = filedialog.askopenfilename(filetypes=[("JSON files", "*.json")])
-        if path:
-            with open(path, "r") as f:
-                self.steps = json.load(f)
-            self.refresh_steps_display()
-            self.log(f"Loaded {len(self.steps)} steps from {os.path.basename(path)}")
+        if not path:
+            return
+        with open(path, "r") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            # Legacy save file — steps only, leave URL untouched
+            self.steps = data
+        elif isinstance(data, dict):
+            self.steps = data.get("steps", [])
+            saved_url = data.get("url", "")
+            if saved_url:
+                self.url_entry.delete(0, "end")
+                self.url_entry.insert(0, saved_url)
+        self.refresh_steps_display()
+        self.log(f"Loaded {len(self.steps)} steps from {os.path.basename(path)}")
 
     def browse_file(self):
         path = filedialog.askopenfilename(filetypes=[("Excel files", "*.xlsx *.xls")])
@@ -471,23 +494,25 @@ class AutomationApp(ctk.CTk):
             rc.grid_columnconfigure(2, weight=1)
 
             # Badge
-            ctk.CTkLabel(rc, text=f"{i+1:02d}", fg_color=ac, text_color=TEXT,
-                         font=mkfont(11, "bold"), corner_radius=8,
-                         width=32, height=26).grid(row=0, column=0, padx=(8, 6), pady=8)
+            badge = ctk.CTkLabel(rc, text=f"{i+1:02d}", fg_color=ac, text_color=TEXT,
+                                 font=mkfont(11, "bold"), corner_radius=8,
+                                 width=32, height=26)
+            badge.grid(row=0, column=0, padx=(8, 6), pady=8)
 
             # Action pill
-            ctk.CTkLabel(rc, text=s["action"], fg_color=CARD2, text_color=ac,
-                         font=mkfont(10, "bold"), corner_radius=6,
-                         padx=6, pady=2).grid(row=0, column=1, padx=(0, 6), pady=8, sticky="w")
+            pill = ctk.CTkLabel(rc, text=s["action"], fg_color=CARD2, text_color=ac,
+                                font=mkfont(10, "bold"), corner_radius=6,
+                                padx=6, pady=2)
+            pill.grid(row=0, column=1, padx=(0, 6), pady=8, sticky="w")
 
             # Detail (expands)
             detail = s["element"]
             col = s.get("column", "")
             if col and col not in ("— Column —", "Pick Column..."):
                 detail += (f"  ·  {col}" if detail else col)
-            ctk.CTkLabel(rc, text=detail or "—", anchor="w",
-                         text_color=SUBTEXT, font=mkfont(10)).grid(
-                row=0, column=2, sticky="ew", padx=4)
+            detail_lbl = ctk.CTkLabel(rc, text=detail or "—", anchor="w",
+                                      text_color=SUBTEXT, font=mkfont(10))
+            detail_lbl.grid(row=0, column=2, sticky="ew", padx=4)
 
             # Controls
             br = ctk.CTkFrame(rc, fg_color="transparent")
@@ -507,6 +532,13 @@ class AutomationApp(ctk.CTk):
             _b(br, "^^", lambda idx=i: self.move_step_top_idx(idx),    2)
             _b(br, "vv", lambda idx=i: self.move_step_bottom_idx(idx), 3)
             _b(br, "X",  lambda idx=i: self.remove_step_idx(idx),      4, danger=True)
+
+            # ── Drag-and-Drop bindings (badge, pill, detail — not the buttons) ──
+            for _t in (rc, badge, pill, detail_lbl):
+                _t.bind("<Button-1>",
+                        lambda e, idx=i, w=rc: self._on_drag_start(e, idx, w))
+                _t.bind("<B1-Motion>", self._on_drag_motion)
+                _t.bind("<ButtonRelease-1>", self._on_drag_release)
 
     def remove_last_step(self):
         if self.steps:
@@ -538,8 +570,82 @@ class AutomationApp(ctk.CTk):
             self.steps.pop(idx)
             self.refresh_steps_display()
 
+    # ── Drag-and-Drop ─────────────────────────────────────────────────────────
+    def _on_drag_start(self, event, index, widget):
+        """Record the grabbed card and give it a visible highlight."""
+        self._drag_data["index"]  = index
+        self._drag_data["y"]      = event.y_root
+        self._drag_data["widget"] = widget
+        widget.configure(border_color=ACCENT2, border_width=2)
+
+    def _on_drag_motion(self, event):
+        """Highlight the grabbed card (ACCENT2) and the current drop target (WARN)."""
+        if self._drag_data["index"] is None:
+            return
+        target_idx = self._calc_drop_index(event.y_root)
+        cards = [w for w in self.steps_frame.winfo_children()
+                 if isinstance(w, ctk.CTkFrame)]
+        for i, card in enumerate(cards):
+            if card is self._drag_data["widget"]:
+                card.configure(border_color=ACCENT2, border_width=2)
+            elif i == target_idx and i != self._drag_data["index"]:
+                card.configure(border_color=WARN, border_width=2)
+            else:
+                card.configure(
+                    border_color=ACTION_COLORS.get(self.steps[i]["action"], ACCENT),
+                    border_width=1,
+                )
+
+    def _on_drag_release(self, event):
+        """Reorder self.steps based on where the card was dropped."""
+        old_index = self._drag_data["index"]
+        if old_index is None:
+            return
+
+        drag_widget = self._drag_data["widget"]
+        start_y     = self._drag_data["y"]
+
+        # Movements < 8 px are treated as normal clicks — don't reorder.
+        if abs(event.y_root - start_y) < 8:
+            self._drag_data = {"index": None, "y": 0, "widget": None}
+            if drag_widget and drag_widget.winfo_exists():
+                ac = ACTION_COLORS.get(self.steps[old_index]["action"], ACCENT)
+                drag_widget.configure(border_color=ac, border_width=1)
+            return
+
+        new_index = self._calc_drop_index(event.y_root)
+        self._drag_data = {"index": None, "y": 0, "widget": None}
+
+        # Restore border before refresh (refresh destroys all widgets anyway)
+        if drag_widget and drag_widget.winfo_exists():
+            try:
+                ac = ACTION_COLORS.get(self.steps[old_index]["action"], ACCENT)
+                drag_widget.configure(border_color=ac, border_width=1)
+            except Exception:
+                pass
+
+        if new_index != old_index:
+            self.steps.insert(new_index, self.steps.pop(old_index))
+            self.refresh_steps_display()
+
+    def _calc_drop_index(self, y_root):
+        """Return the list index at which the dragged card should be inserted."""
+        cards = [w for w in self.steps_frame.winfo_children()
+                 if isinstance(w, ctk.CTkFrame)]
+        for i, card in enumerate(cards):
+            if not card.winfo_exists():
+                continue
+            mid = card.winfo_rooty() + card.winfo_height() // 2
+            if y_root < mid:
+                return i
+        return max(0, len(cards) - 1)
+
     # ── Browser / Automation ──────────────────────────────────────────────────
     def launch_browser(self):
+        target_url = self.url_entry.get().strip()
+        if not target_url:
+            messagebox.showwarning("Missing URL", "Please enter a Target URL.")
+            return
         options = Options()
         options.page_load_strategy = 'eager'
         prefs = {"profile.managed_default_content_settings.images": 2}
@@ -550,12 +656,10 @@ class AutomationApp(ctk.CTk):
         options.add_argument("--disable-site-isolation-trials")
         options.add_argument("--disable-features=IsolateOrigins,site-per-process")
         self.driver = webdriver.Edge(options=options)
-        self.driver.get(
-            "https://ppsapportal.eu.mt.mtnet/irj/portal#EP--2001628784-Customer_Data_Maintenance__MDG_C_"
-        )
+        self.driver.get(target_url)
         self.run_btn.configure(state="normal")
         self._set_status("READY", SUCCESS, "#fff")
-        self.log("Browser launched  ·  SAP URL loaded.")
+        self.log(f"Browser launched  ·  {target_url}")
 
     # ── Magic Element Picker ──────────────────────────────────────────────────
     def pick_element_from_browser(self):
@@ -570,7 +674,7 @@ class AutomationApp(ctk.CTk):
         # Strategy:
         #   • mousedown + capture phase  → beats SAP's own event hijackers
         #   • stopImmediatePropagation + preventDefault  → freezes SAP
-        #   • Smart XPath priority: @title → visible text → DOM path (no @id)
+        #   • Smart XPath priority: stable attrs → visible text → DOM path (no @id)
         #   • Fires alert('__SAP_XPATH__' + xpath) after 50 ms
         #     Alerts are global and pierce all cross-origin iframe boundaries,
         #     so Python can intercept the value via EC.alert_is_present().
@@ -584,11 +688,15 @@ class AutomationApp(ctk.CTk):
         if (!el || el.nodeType !== 1) return '';
         var tag = el.tagName.toLowerCase();
 
-        // Priority 1: @title — SAP's canonical stable label for inputs
-        var title = (el.getAttribute('title') || '').trim();
-        if (title.length > 0) {
-            return '//' + tag + '[contains(@title, \'' +
-                   title.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + '\')]';
+        // Priority 1: stable, readable attributes — works on any website
+        var stableAttrs = ['name', 'placeholder', 'aria-label', 'title'];
+        for (var i = 0; i < stableAttrs.length; i++) {
+            var attr = stableAttrs[i];
+            var val = (el.getAttribute(attr) || '').trim();
+            if (val.length > 0) {
+                return '//' + tag + '[@' + attr + '=\'' +
+                       val.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + '\']';
+            }
         }
 
         // Priority 2: visible inner text for interactive elements (≤50 chars)
@@ -649,7 +757,7 @@ class AutomationApp(ctk.CTk):
                     except Exception:
                         pass
                     try:
-                        frames = driver.find_elements(By.TAG_NAME, "iframe")
+                        frames = driver.find_elements(By.CSS_SELECTOR, "iframe, frame")
                     except Exception:
                         return
                     for frame in frames:
