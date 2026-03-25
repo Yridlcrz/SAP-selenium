@@ -40,6 +40,7 @@ ACTION_COLORS = {
     "Switch to Iframe":        "#38bdf8",
     "Switch to Default Frame": "#0ea5e9",
     "Switch Window":           "#8b5cf6",
+    "Wait for Element":        "#eab308",
 }
 ACTIONS = list(ACTION_COLORS.keys())
 
@@ -641,7 +642,7 @@ class AutomationApp(ctk.CTk):
         return max(0, len(cards) - 1)
 
     # ── Browser / Automation ──────────────────────────────────────────────────
-    def launch_browser(self):
+    def launch_browser(self):   
         target_url = self.url_entry.get().strip()
         if not target_url:
             messagebox.showwarning("Missing URL", "Please enter a Target URL.")
@@ -861,6 +862,18 @@ class AutomationApp(ctk.CTk):
                             if windows:
                                 self.driver.switch_to.window(windows[-1])
                                 self.log("🪟 Switched to new window/tab")
+                            continue
+
+                        if step["action"] == "Wait for Element":
+                            long_wait = WebDriverWait(self.driver, 60)
+                            if target.startswith("/") or target.startswith("("):
+                                long_wait.until(EC.presence_of_element_located((By.XPATH, target)))
+                            else:
+                                try:
+                                    long_wait.until(EC.presence_of_element_located((By.ID, target)))
+                                except Exception:
+                                    long_wait.until(EC.presence_of_element_located((By.NAME, target)))
+                            self.log("✅ Element loaded, resuming sequence...")
                             continue
 
                         if target.startswith("/") or target.startswith("("):
