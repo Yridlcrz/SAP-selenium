@@ -899,6 +899,10 @@ class AutomationApp(ctk.CTk):
                                 "arguments[0].dispatchEvent(e);", el)
                         elif step["action"] == "Press Enter":
                             el.send_keys(Keys.ENTER)
+                        elif step["action"] == "Clear Field":
+                            el.clear()
+                            el.send_keys(Keys.CONTROL + "a")
+                            el.send_keys(Keys.BACKSPACE)
                         elif step["action"] == "Switch to Iframe":
                             self.driver.switch_to.frame(el)
                             self.log(f"  Iframe: {target}")
