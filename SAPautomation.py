@@ -41,6 +41,7 @@ ACTION_COLORS = {
     "Switch to Default Frame": "#0ea5e9",
     "Switch Window":           "#8b5cf6",
     "Wait for Element":        "#eab308",
+    "Click Dynamic Value":     "#8b5cf6",
 }
 ACTIONS = list(ACTION_COLORS.keys())
 
@@ -813,6 +814,14 @@ class AutomationApp(ctk.CTk):
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def clean_error_msg(self, e: Exception) -> str:
+        raw_msg = str(e)
+        if "Stacktrace:" in raw_msg:
+            raw_msg = raw_msg.split("Stacktrace:")[0].strip()
+        if not raw_msg:
+            return "Element not found or timed out."
+        return raw_msg
+
     def stop_automation(self):
         self.is_running = False
         self._set_status("STOPPING", WARN, "#fff")
@@ -904,14 +913,46 @@ class AutomationApp(ctk.CTk):
                             el.send_keys(Keys.CONTROL + "a")
                             el.send_keys(Keys.BACKSPACE)
                         elif step["action"] == "Switch to Iframe":
-                            self.driver.switch_to.frame(el)
-                            self.log(f"  Iframe: {target}")
+                            iframe_wait = WebDriverWait(self.driver, 30)
+                            if target.startswith("/") or target.startswith("("):
+                                iframe_wait.until(EC.frame_to_be_available_and_switch_to_it((By.XPATH, target)))
+                            elif target:
+                                try:
+                                    iframe_wait.until(EC.frame_to_be_available_and_switch_to_it((By.ID, target)))
+                                except Exception:
+                                    iframe_wait.until(EC.frame_to_be_available_and_switch_to_it((By.NAME, target)))
+                            else:
+                                self.driver.switch_to.frame(el)
+                            self.log(f"  ✅ Switched to Iframe: {target}")
+                            continue
+                        elif step["action"] == "Click Dynamic Value":
+                            col_name = step.get("column")
+                            if not col_name or col_name == "Unnamed: 0":
+                                self.log("  ⚠️ Click Dynamic Value: no column assigned, skipping.")
+                                continue
+                            excel_val = str(row[col_name]).strip()
+                            if not excel_val or excel_val.lower() in ("nan", "none"):
+                                self.log(f"  ⚠️ Click Dynamic Value: empty value in column '{col_name}', skipping.")
+                                continue
+                            dynamic_xpath = (
+                                f"//*[normalize-space(text())='{excel_val}'"
+                                f" or contains(text(), '{excel_val}')]"
+                            )
+                            try:
+                                dyn_el = WebDriverWait(self.driver, 15).until(
+                                    EC.element_to_be_clickable((By.XPATH, dynamic_xpath))
+                                )
+                                dyn_el.click()
+                                self.log(f"  ✅ Clicked dynamic value: {excel_val}")
+                            except Exception as dyn_e:
+                                self.log(f"  ❌ Click Dynamic Value failed: {self.clean_error_msg(dyn_e)}")
                             continue
 
                         time.sleep(self.speed_slider.get())
 
                     except Exception as e:
-                        self.log(f"  Error: {str(e)[:80]}")
+                        clean_msg = self.clean_error_msg(e)
+                        self.log(f"  ❌ Step Failed: {clean_msg}")
 
         finally:
             self.is_running = False
